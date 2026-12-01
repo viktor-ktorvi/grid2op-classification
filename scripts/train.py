@@ -176,6 +176,7 @@ class Model(nn.Module):
 class LightningModel(LightningModule):
     def __init__(self, model: Model, learning_rate: float):
         super().__init__()
+        self.automatic_optimization = False
         self.model = model
         self.criterion = nn.CrossEntropyLoss()
         self.learning_rate = learning_rate
@@ -197,7 +198,14 @@ class LightningModel(LightningModule):
         return loss
 
     def training_step(self, batch: Data, batch_idx: int) -> Tensor:
-        return self.inference(batch, "train")
+        muon, adamw = self.optimizers()
+        muon.zero_grad()
+        adamw.zero_grad()
+        loss = self.inference(batch, "train")
+        self.manual_backward(loss)
+        muon.step()
+        adamw.step()
+        return loss
 
     def validation_step(self, batch: Data, batch_idx: int) -> None:
         self.inference(batch, "val")
@@ -205,9 +213,12 @@ class LightningModel(LightningModule):
     def predict_step(self, batch: Data, batch_idx: int) -> tuple[Tensor, Tensor]:
         return self.model(batch).argmax(dim=1), batch.y
 
-    def configure_optimizers(self) -> torch.optim.Adam:
-        optimizer = torch.optim.Adam(self.parameters(), lr=self.learning_rate)
-        return optimizer
+    def configure_optimizers(self) -> list:
+        muon_params = [p for p in self.parameters() if p.ndim == 2]
+        other_params = [p for p in self.parameters() if p.ndim != 2]
+        muon = torch.optim.Muon(muon_params, lr=self.learning_rate)
+        adamw = torch.optim.AdamW(other_params, lr=self.learning_rate)
+        return [muon, adamw]
 
 
 def main() -> None:
